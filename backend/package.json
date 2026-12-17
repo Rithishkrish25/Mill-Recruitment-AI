@@ -1,14 +1,16 @@
 {
   "name": "backend",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Mill Recruitment AI backend (Express + PostgreSQL)",
+  "main": "dist/server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
     "dev": "tsx watch src/server.ts",
-    "start": "tsx src/server.ts",
     "build": "tsc",
-    "db:init": "tsx src/config/initDatabase.ts"
+    "start": "node dist/server.js",
+    "test": "tsx --test tests/api.test.ts",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "db:seed": "tsx src/db/seed.ts",
+    "db:init": "tsx src/db/migrate.ts"
   },
   "keywords": [],
   "author": "",
@@ -28,7 +30,11 @@
     "@types/multer": "^2.3.0",
     "@types/node": "^26.6.2",
     "@types/pg": "^8.23.1",
+    "pg-mem": "^3.0.14",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

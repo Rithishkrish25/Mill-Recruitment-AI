@@ -1,96 +1,60 @@
 import { Router } from "express";
-import pool from "../config/database";
+import { query } from "../config/database.js";
+import { audit, requireAuth, requireRole } from "../lib/auth.js";
+import { HttpError, asyncHandler, num, optStr, requireUuid } from "../lib/utils.js";
+import { evaluateRound } from "../lib/evaluation.js";
 
 const router = Router();
+router.use(requireAuth);
 
-// Get evaluation for an answer
-router.get("/answer/:answerId", async (req, res) => {
-  try {
-    const { answerId } = req.params;
+router.get("/answer/:answerId", asyncHandler(async (req, res) => {
+  const answerId = requireUuid(req.params.answerId, "answerId");
+  const r = await query(
+    `SELECT ae.*, i.candidate_id FROM answer_evaluations ae
+     JOIN candidate_answers ca ON ca.id=ae.answer_id
+     JOIN interview_rounds ir ON ir.id=ca.round_id
+     JOIN interviews i ON i.id=ir.interview_id
+     WHERE ae.answer_id=$1`, [answerId]
+  );
+  if (!r.rows.length) throw new HttpError(404, "Evaluation not found");
+  if (req.user!.role === "candidate" && req.user!.candidateId !== r.rows[0].candidate_id)
+    throw new HttpError(403, "You can view only your own evaluation");
+  const { candidate_id, ...data } = r.rows[0];
+  res.json({ success: true, data });
+}));
 
-    const result = await pool.query(
-      `SELECT *
-       FROM answer_evaluations
-       WHERE answer_id = $1`,
-      [answerId]
+/** POST /api/evaluations — manual/staff evaluation for one answer (legacy). */
+router.post("/", requireRole("super_admin", "hr_admin", "hr_executive", "department_manager", "interviewer"),
+  asyncHandler(async (req, res) => {
+    const answerId = requireUuid(req.body?.answerId ?? req.body?.answer_id, "answerId");
+    const score = num(req.body?.score);
+    const maxScore = num(req.body?.maxScore ?? req.body?.max_score);
+    if (score === null || !maxScore) throw new HttpError(400, "answerId, score and maxScore are required");
+    const r = await query(
+      `INSERT INTO answer_evaluations
+         (answer_id, score, max_score, matched_concepts, missing_concepts, feedback, evaluated_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (answer_id) DO UPDATE SET score=EXCLUDED.score, max_score=EXCLUDED.max_score,
+         matched_concepts=EXCLUDED.matched_concepts, missing_concepts=EXCLUDED.missing_concepts,
+         feedback=EXCLUDED.feedback, evaluated_by=EXCLUDED.evaluated_by, evaluated_at=NOW()
+       RETURNING *`,
+      [answerId, score, maxScore,
+       JSON.stringify(req.body?.matchedConcepts ?? []),
+       JSON.stringify(req.body?.missingConcepts ?? []),
+       optStr(req.body, "feedback"), optStr(req.body, "evaluatedBy") || "manual"]
     );
+    await audit(req, "evaluation.manual", "answer_evaluation", r.rows[0].id, { answerId, score });
+    res.status(201).json({ success: true, data: r.rows[0] });
+  }));
 
-    if (result.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: "Evaluation not found",
-      });
-    }
-
-    res.json({
-      success: true,
-      data: result.rows[0],
-    });
-  } catch (error) {
-    console.error("Error fetching evaluation:", error);
-
-    res.status(500).json({
-      success: false,
-      message: "Failed to fetch evaluation",
-    });
-  }
-});
-
-// Create answer evaluation
-router.post("/", async (req, res) => {
-  try {
-    const {
-      answerId,
-      score,
-      maxScore,
-      matchedConcepts,
-      missingConcepts,
-      feedback,
-      evaluatedBy,
-    } = req.body;
-
-    if (!answerId || score === undefined || !maxScore) {
-      return res.status(400).json({
-        success: false,
-        message: "answerId, score and maxScore are required",
-      });
-    }
-
-    const result = await pool.query(
-      `INSERT INTO answer_evaluations (
-        answer_id,
-        score,
-        max_score,
-        matched_concepts,
-        missing_concepts,
-        feedback,
-        evaluated_by
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
-      RETURNING *`,
-      [
-        answerId,
-        score,
-        maxScore,
-        matchedConcepts ? JSON.stringify(matchedConcepts) : JSON.stringify([]),
-        missingConcepts ? JSON.stringify(missingConcepts) : JSON.stringify([]),
-        feedback || null,
-        evaluatedBy || "ai",
-      ]
-    );
-
-    res.status(201).json({
-      success: true,
-      data: result.rows[0],
-    });
-  } catch (error) {
-    console.error("Error creating evaluation:", error);
-
-    res.status(500).json({
-      success: false,
-      message: "Failed to create evaluation",
-    });
-  }
-});
+/** POST /api/evaluations/round/:roundId — run evaluation engine for a round (staff). */
+router.post("/round/:roundId",
+  requireRole("super_admin", "hr_admin", "hr_executive", "department_manager", "interviewer"),
+  asyncHandler(async (req, res) => {
+    const roundId = requireUuid(req.params.roundId, "roundId");
+    const { evaluation, perAnswer, method } = await evaluateRound(roundId, req.user!.id);
+    await audit(req, "evaluation.run", "interview_evaluation", evaluation.id, { roundId, method });
+    res.json({ success: true, data: { evaluation, perAnswer, method } });
+  }));
 
 export default router;

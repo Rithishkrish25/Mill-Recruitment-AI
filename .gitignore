@@ -1,5 +1,10 @@
+# Dependencies / build output
 node_modules/
 dist/
+build/
+*.tsbuildinfo
+
+# Environment / secrets (examples stay trackable)
 .env
 .env.*
 !.env.example
@@ -11,13 +16,31 @@ venv/
 venv*/
 __pycache__/
 *.pyc
-
-# Tamil TTS
 tamil-tts/.venv311/
+
+# Runtime uploads / candidate files - NEVER commit candidate data.
+# NOTE: files already tracked (e.g. existing backend/storage photos) stay
+# tracked until the owner approves `git rm --cached` / history cleanup.
+backend/storage/
+backend/uploads/
+uploads/
+storage/
+
+# Generated TTS audio / test audio (already-tracked MP3s stay tracked
+# until owner-approved cleanup; this stops new ones)
+tamil-tts/generated_audio/
+tamil-tts/*-test.mp3
+frontend/test.mp3
 
 # Logs
 *.log
+logs/
 
-# OS
+# OS / editor
 .DS_Store
 Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Screenshots are intentionally NOT ignored (coordinator decides).

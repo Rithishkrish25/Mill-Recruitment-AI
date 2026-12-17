@@ -1,69 +1,32 @@
-import express from "express";
-import cors from "cors";
-import path from "path";
-import dotenv from "dotenv";
+import app from "./app.js";
+import { assertRuntimeConfig, env } from "./config/env.js";
+import { runMigrations } from "./db/migrate.js";
 
-import pool from "./config/database";
-
-import jobRoleRoutes from "./routes/jobRoleRoutes";
-import domainRoutes from "./routes/domainRoutes";
-import questionRoutes from "./routes/questionRoutes";
-import candidateRoutes from "./routes/candidateRoutes";
-import interviewRoutes from "./routes/interviewRoutes";
-import interviewRoundRoutes from "./routes/interviewRoundRoutes";
-import candidateAnswerRoutes from "./routes/candidateAnswerRoutes";
-import evaluationRoutes from "./routes/evaluationRoutes";
-import roundOneRoutes from "./routes/roundOneRoutes";
-import dashboardRoutes from "./routes/dashboardRoutes";
-
-dotenv.config();
-
-const app = express();
-app.use(
-  "/uploads",
-  express.static(path.resolve(process.cwd(), "storage"))
-);
-
-const PORT = process.env.PORT || 5000;
-
-// Middleware
-app.use(cors());
-app.use(express.json());
-
-// API Routes
-app.use("/api/job-roles", jobRoleRoutes);
-app.use("/api/domains", domainRoutes);
-app.use("/api/questions", questionRoutes);
-app.use("/api/candidates", candidateRoutes);
-app.use("/api/interviews", interviewRoutes);
-app.use("/api/interview-rounds", interviewRoundRoutes);
-app.use("/api/candidate-answers", candidateAnswerRoutes);
-app.use("/api/evaluations", evaluationRoutes);
-app.use("/api/round-one", roundOneRoutes);
-app.use("/api/dashboard", dashboardRoutes);
-
-// Health Check
-app.get("/api/health", async (_req, res) => {
-  try {
-    const result = await pool.query("SELECT NOW()");
-
-    res.json({
-      status: "ok",
-      message: "Mill Recruitment AI API is running",
-      database: "connected",
-      time: result.rows[0].now,
-    });
-  } catch (error) {
-    console.error("Database connection error:", error);
-
-    res.status(500).json({
-      status: "error",
-      message: "Database connection failed",
-    });
+async function start() {
+  assertRuntimeConfig();
+  // Apply pending migrations on boot so Render-style deploys are one step.
+  // Set RUN_MIGRATIONS_ON_BOOT=false to manage migrations manually.
+  if (process.env.RUN_MIGRATIONS_ON_BOOT !== "false") {
+    const applied = await runMigrations();
+    if (applied.length) console.log(`Applied migrations: ${applied.join(", ")}`);
   }
-});
+  // Opt-in only (demo/ephemeral deployments): seed base data (+ demo dataset
+  // when SEED_DEMO_DATA=true). Never enable on a real production database —
+  // it creates demo users. Normal path is `npm run db:seed` run manually.
+  if (process.env.SEED_ON_BOOT === "true") {
+    const { seedAll } = await import("./db/seed.js");
+    console.log("WARNING: SEED_ON_BOOT=true — seeding demo/base data.");
+    await seedAll();
+  }
+  app.listen(env.port, () => {
+    console.log(`Server running on http://localhost:${env.port}`);
+    if (env.allowInMemoryDb) {
+      console.log("WARNING: ALLOW_INMEMORY_DB=true — ephemeral in-memory DB (test/demo only).");
+    }
+  });
+}
 
-// Start Server
-app.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
+start().catch((e) => {
+  console.error("Failed to start server:", e);
+  process.exit(1);
 });

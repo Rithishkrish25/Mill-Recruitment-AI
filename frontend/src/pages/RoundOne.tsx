@@ -1,4 +1,7 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- preserved Round 1 flow (speech recognition types) */
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { TTS_URL, assetUrl } from "../services/config";
 import type { CSSProperties, ChangeEvent } from "react";
 
 import {
@@ -102,6 +105,7 @@ function cleanText(value: string) {
 ========================================================= */
 
 export default function RoundOne() {
+  const navigate = useNavigate();
   const [questions, setQuestions] = useState<RoundOneQuestion[]>([]);
 
   const [candidate, setCandidate] =
@@ -613,8 +617,8 @@ async function startConversation(
 
   const welcome =
     level === "workmen"
-      ? "வணக்கம்! ராஜபாளையம் மில்ஸ் நேர்காணலுக்கு உங்களை அன்புடன் வரவேற்கிறோம். இப்போது நம்ம நேர்காணலை தொடங்கலாம். நீங்கள் தமிழ் மொழியில் பதில் அளிக்கலாம். முதலில் உங்கள் அடிப்படை விவரங்களைப் பற்றி கொஞ்சம் பேசலாம். தயாராக இருக்கிறீர்களா?"
-      : "Welcome to the Rajapalayam Mills interview. We will now begin with your basic information. Are you ready?";
+      ? "வணக்கம்! Mill Recruitment AI நேர்காணலுக்கு உங்களை அன்புடன் வரவேற்கிறோம். இப்போது நம்ம நேர்காணலை தொடங்கலாம். நீங்கள் தமிழ் மொழியில் பதில் அளிக்கலாம். முதலில் உங்கள் அடிப்படை விவரங்களைப் பற்றி கொஞ்சம் பேசலாம். தயாராக இருக்கிறீர்களா?"
+      : "Welcome to the Mill Recruitment AI interview. We will now begin with your basic information. Are you ready?";
 
   await addAIMessage(
     welcome,
@@ -1268,6 +1272,27 @@ async function speakText(
     ++ttsRequestRef.current;
 
   try {
+    if (!TTS_URL) {
+      // No TTS service configured: use the browser voice so the
+      // interview still speaks in demo / offline deployments.
+      await new Promise<void>((resolve) => {
+        try {
+          const utterance =
+            new SpeechSynthesisUtterance(clean);
+          utterance.lang =
+            level === "workmen" ? "ta-IN" : "en-IN";
+          utterance.rate = 0.95;
+          utterance.onend = () => resolve();
+          utterance.onerror = () => resolve();
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.speak(utterance);
+        } catch {
+          resolve();
+        }
+      });
+      return;
+    }
+
     const voice =
       level === "workmen"
         ? "ta-IN-PallaviNeural"
@@ -1275,7 +1300,7 @@ async function speakText(
 
     const response =
       await fetch(
-        "https://mill-recruitment-ai-1.onrender.com/tts",
+        TTS_URL,
         {
           method: "POST",
           headers: {
@@ -1986,7 +2011,7 @@ if (loading) {
         <div
           style={styles.loadingIcon}
         >
-          RM
+          AI
         </div>
 
         <h2
@@ -1998,7 +2023,7 @@ if (loading) {
         <p
           style={styles.loadingText}
         >
-          Rajapalayam Mills AI
+          Mill Recruitment AI
           Interview prepare
           pannitu irukku...
         </p>
@@ -2205,7 +2230,7 @@ return (
               <div
                 style={styles.brand}
               >
-                RAJAPALAYAM MILLS
+                MILL RECRUITMENT AI
               </div>
 
               <div
@@ -2447,7 +2472,7 @@ return (
                           >
                             {message.role ===
                               "ai"
-                              ? "Rajapalayam Mills AI"
+                              ? "Mill Recruitment AI"
                               : "Candidate"}
                           </div>
 
@@ -2533,6 +2558,31 @@ return (
                       >
                         <button
                           type="button"
+                          onClick={() => {
+                            const lastAi =
+                              [...messages]
+                                .reverse()
+                                .find(
+                                  (m) =>
+                                    m.role ===
+                                    "ai"
+                                );
+                            if (lastAi) {
+                              void speakText(
+                                lastAi.text
+                              );
+                            }
+                          }}
+                          disabled={saving}
+                          style={
+                            styles.voiceButton
+                          }
+                        >
+                          🔊 Replay · மீண்டும்
+                        </button>
+
+                        <button
+                          type="button"
                           onClick={
                             isListening
                               ? stopListening
@@ -2580,8 +2630,7 @@ return (
                             styles.listeningText
                           }
                         >
-                          🎙 AI listening...
-                          Speak now.
+                          🎙 Listening… speak now · கேட்கிறது… பேசுங்கள்
                         </div>
                       )}
                     </div>
@@ -2770,7 +2819,7 @@ return (
                           (candidate.photo_url
                             ? candidate.photo_url.startsWith("http")
                               ? candidate.photo_url
-                              : `http://localhost:5000${candidate.photo_url}`
+                              : assetUrl(candidate.photo_url) ?? candidate.photo_url
                             : "")
                         }
                         alt="Candidate"
@@ -3044,8 +3093,8 @@ return (
                     styles.continueButton
                   }
                   onClick={() =>
-                    console.log(
-                      "Continue to Round 2"
+                    navigate(
+                      `/round-two?interview=${interviewIdRef.current ?? ""}`
                     )
                   }
                 >
@@ -3370,7 +3419,7 @@ return (
           <footer
             style={styles.footer}
           >
-            Rajapalayam Mills Limited
+            Mill Recruitment AI
             • AI Recruitment System
           </footer>
         </>
@@ -3525,8 +3574,8 @@ const styles: Record<
   page: {
     minHeight: "100vh",
     background:
-      "linear-gradient(135deg, #080d16 0%, #101722 50%, #080d16 100%)",
-    color: "#f4f1e8",
+      "linear-gradient(135deg, #F7F2E9 0%, #F7F2E9 50%, #F7F2E9 100%)",
+    color: "#1E2A28",
     padding: "32px 18px",
     fontFamily:
       "Inter, ui-sans-serif, system-ui, sans-serif",
@@ -3548,7 +3597,7 @@ const styles: Record<
   },
 
   brand: {
-    color: "#d7b46a",
+    color: "#C47A3A",
     fontSize: "22px",
     fontWeight: 800,
     letterSpacing: "2px",
@@ -3556,16 +3605,16 @@ const styles: Record<
 
   subBrand: {
     marginTop: "5px",
-    color: "#7f8999",
+    color: "#64706B",
     fontSize: "11px",
     letterSpacing: "2px",
   },
 
   roundBadge: {
     border:
-      "1px solid #5d4b29",
+      "1px solid #C47A3A",
     background:
-      "rgba(215,180,106,0.08)",
+      "rgba(196,122,58,0.10)",
     padding: "10px 15px",
     borderRadius: "10px",
     textAlign: "right",
@@ -3573,7 +3622,7 @@ const styles: Record<
 
   roundBadgeSpan: {
     display: "block",
-    color: "#d7b46a",
+    color: "#C47A3A",
     fontSize: "11px",
     fontWeight: 800,
   },
@@ -3586,14 +3635,14 @@ const styles: Record<
     display: "flex",
     justifyContent:
       "space-between",
-    color: "#8e98a7",
+    color: "#64706B",
     fontSize: "12px",
     marginBottom: "8px",
   },
 
   progressTrack: {
     height: "5px",
-    background: "#202936",
+    background: "#EAE0CE",
     borderRadius: "999px",
     overflow: "hidden",
   },
@@ -3601,7 +3650,7 @@ const styles: Record<
   progressFill: {
     height: "100%",
     background:
-      "linear-gradient(90deg, #9b7636, #e1c27b)",
+      "linear-gradient(90deg, #0E5751, #C47A3A)",
     borderRadius: "999px",
     transition:
       "width 0.4s ease",
@@ -3610,20 +3659,20 @@ const styles: Record<
   errorBox: {
     padding: "12px 15px",
     background:
-      "rgba(180,50,50,0.12)",
+      "rgba(178,58,30,0.08)",
     border:
-      "1px solid rgba(230,90,90,0.35)",
+      "1px solid rgba(178,58,30,0.35)",
     borderRadius: "10px",
-    color: "#ff9d9d",
+    color: "#B23A1E",
     marginBottom: "18px",
     fontSize: "13px",
   },
 
   startCard: {
     background:
-      "linear-gradient(180deg, #151e29, #0f161f)",
+      "linear-gradient(180deg, #FFFDF8, #FFFDF8)",
     border:
-      "1px solid #303b49",
+      "1px solid #E4DACA",
     borderRadius: "18px",
     padding: "28px",
     marginBottom: "22px",
@@ -3637,13 +3686,13 @@ const styles: Record<
 
   conversationCard: {
     background:
-      "linear-gradient(180deg, rgba(20,28,39,0.98), rgba(13,19,28,0.98))",
+      "linear-gradient(180deg, #FFFDF8, #FFFDF8)",
     border:
-      "1px solid #273241",
+      "1px solid #E4DACA",
     borderRadius: "18px",
     overflow: "hidden",
     boxShadow:
-      "0 25px 70px rgba(0,0,0,0.35)",
+      "0 25px 70px rgba(12,59,60,0.16)",
   },
 
   conversationHeader: {
@@ -3653,11 +3702,11 @@ const styles: Record<
     alignItems: "center",
     padding: "24px 26px",
     borderBottom:
-      "1px solid #252f3c",
+      "1px solid #E4DACA",
   },
 
   sectionLabel: {
-    color: "#b58b45",
+    color: "#C47A3A",
     fontSize: "10px",
     fontWeight: 800,
     letterSpacing: "2px",
@@ -3674,7 +3723,7 @@ const styles: Record<
     display: "flex",
     alignItems: "center",
     gap: "7px",
-    color: "#78d49a",
+    color: "#14603F",
     fontSize: "11px",
     fontWeight: 700,
   },
@@ -3683,9 +3732,9 @@ const styles: Record<
     width: "7px",
     height: "7px",
     borderRadius: "50%",
-    background: "#54c87b",
+    background: "#14603F",
     boxShadow:
-      "0 0 10px rgba(84,200,123,0.8)",
+      "0 0 10px rgba(20,96,63,0.35)",
   },
 
   messages: {
@@ -3717,8 +3766,8 @@ const styles: Record<
     flexShrink: 0,
     borderRadius: "10px",
     background:
-      "linear-gradient(135deg, #8f6a31, #d5b36b)",
-    color: "#17120a",
+      "linear-gradient(135deg, #0E5751, #0C3B3C)",
+    color: "#FBF4E6",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
@@ -3731,8 +3780,8 @@ const styles: Record<
     height: "38px",
     flexShrink: 0,
     borderRadius: "10px",
-    background: "#263140",
-    color: "#dbe3ed",
+    background: "#E4DACA",
+    color: "#0C3B3C",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
@@ -3742,9 +3791,9 @@ const styles: Record<
 
   aiBubble: {
     maxWidth: "78%",
-    background: "#1a2330",
+    background: "#F7F2E9",
     border:
-      "1px solid #2a3544",
+      "1px solid #E4DACA",
     borderRadius:
       "4px 14px 14px 14px",
     padding: "14px 16px",
@@ -3753,16 +3802,16 @@ const styles: Record<
   candidateBubble: {
     maxWidth: "78%",
     background:
-      "linear-gradient(135deg, #745a2e, #8f713d)",
+      "linear-gradient(135deg, #C47A3A, #C47A3A)",
     border:
-      "1px solid #a48149",
+      "1px solid #C47A3A",
     borderRadius:
       "14px 4px 14px 14px",
     padding: "14px 16px",
   },
 
   messageRole: {
-    color: "#d7b46a",
+    color: "#C47A3A",
     fontSize: "10px",
     fontWeight: 800,
     marginBottom: "5px",
@@ -3770,7 +3819,7 @@ const styles: Record<
   },
 
   messageRoleCandidate: {
-    color: "#eadbb9",
+    color: "#8A531F",
     fontSize: "10px",
     fontWeight: 800,
     marginBottom: "5px",
@@ -3778,7 +3827,7 @@ const styles: Record<
   },
 
   messageText: {
-    color: "#edf1f5",
+    color: "#1E2A28",
     fontSize: "14px",
     lineHeight: 1.65,
     whiteSpace: "pre-wrap",
@@ -3787,13 +3836,13 @@ const styles: Record<
   voiceTag: {
     marginTop: "8px",
     fontSize: "10px",
-    color: "#e8d5a8",
+    color: "#8A531F",
   },
 
   answerArea: {
     padding: "20px 26px 25px",
     borderTop:
-      "1px solid #252f3c",
+      "1px solid #E4DACA",
   },
 
   textarea: {
@@ -3802,9 +3851,9 @@ const styles: Record<
     resize: "vertical",
     boxSizing: "border-box",
     border:
-      "1px solid #354252",
-    background: "#0d141d",
-    color: "#f2f4f7",
+      "1px solid #E4DACA",
+    background: "#FFFFFF",
+    color: "#1E2A28",
     outline: "none",
     padding: "14px",
     fontSize: "14px",
@@ -3822,9 +3871,9 @@ const styles: Record<
 
   voiceButton: {
     border:
-      "1px solid #4a5868",
-    background: "#18212c",
-    color: "#dce4ed",
+      "1px solid #E4DACA",
+    background: "#FFFDF8",
+    color: "#0C3B3C",
     borderRadius: "9px",
     padding: "11px 17px",
     cursor: "pointer",
@@ -3833,9 +3882,9 @@ const styles: Record<
 
   stopVoiceButton: {
     border:
-      "1px solid #8c4444",
-    background: "#3a2020",
-    color: "#ffb3b3",
+      "1px solid #E8B4A4",
+    background: "#F6E0D8",
+    color: "#9A3B1E",
     borderRadius: "9px",
     padding: "11px 17px",
     cursor: "pointer",
@@ -3845,8 +3894,8 @@ const styles: Record<
   sendButton: {
     border: "none",
     background:
-      "linear-gradient(135deg, #b08a48, #d7b46a)",
-    color: "#17120a",
+      "linear-gradient(135deg, #C47A3A, #C47A3A)",
+    color: "#FBF4E6",
     borderRadius: "9px",
     padding: "11px 23px",
     cursor: "pointer",
@@ -3855,32 +3904,32 @@ const styles: Record<
 
   listeningText: {
     marginTop: "10px",
-    color: "#78d49a",
+    color: "#14603F",
     fontSize: "11px",
     textAlign: "right",
   },
 
   finalContactCard: {
     background:
-      "linear-gradient(180deg, #151e29, #0f161f)",
+      "linear-gradient(180deg, #FFFDF8, #FFFDF8)",
     border:
-      "1px solid #303b49",
+      "1px solid #E4DACA",
     borderRadius: "18px",
     padding: "28px",
     marginTop: "22px",
     boxShadow:
-      "0 25px 70px rgba(0,0,0,0.35)",
+      "0 25px 70px rgba(12,59,60,0.16)",
   },
 
   summaryCard: {
     background:
-      "linear-gradient(180deg, #151e29, #0f161f)",
+      "linear-gradient(180deg, #FFFDF8, #FFFDF8)",
     border:
-      "1px solid #303b49",
+      "1px solid #E4DACA",
     borderRadius: "18px",
     padding: "28px",
     boxShadow:
-      "0 25px 70px rgba(0,0,0,0.35)",
+      "0 25px 70px rgba(12,59,60,0.16)",
   },
 
   summaryHeader: {
@@ -3904,7 +3953,7 @@ const styles: Record<
     borderRadius: "12px",
     objectFit: "cover",
     border:
-      "1px solid #5d4b29",
+      "1px solid #C47A3A",
   },
 
   summaryPhotoPlaceholder: {
@@ -3914,21 +3963,21 @@ const styles: Record<
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    background: "#111923",
+    background: "#FFFDF8",
     border:
-      "1px solid #354252",
-    color: "#687587",
+      "1px solid #E4DACA",
+    color: "#64706B",
     fontSize: "10px",
   },
 
   summaryName: {
-    color: "#f2f4f6",
+    color: "#0C3B3C",
     fontSize: "18px",
     fontWeight: 800,
   },
 
   summarySubtitle: {
-    color: "#8f9baa",
+    color: "#64706B",
     fontSize: "13px",
     lineHeight: 1.6,
     margin: "8px 0 0",
@@ -3942,7 +3991,7 @@ const styles: Record<
       "rgba(80,180,110,0.14)",
     border:
       "1px solid rgba(100,200,130,0.35)",
-    color: "#82dc9d",
+    color: "#14603F",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
@@ -3958,9 +4007,9 @@ const styles: Record<
   },
 
   detailItem: {
-    background: "#111923",
+    background: "#FFFDF8",
     border:
-      "1px solid #263241",
+      "1px solid #E4DACA",
     borderRadius: "10px",
     padding: "14px",
   },
@@ -3970,7 +4019,7 @@ const styles: Record<
   },
 
   detailLabel: {
-    color: "#788493",
+    color: "#64706B",
     fontSize: "10px",
     textTransform: "uppercase",
     letterSpacing: "1.2px",
@@ -3978,7 +4027,7 @@ const styles: Record<
   },
 
   detailValue: {
-    color: "#edf1f5",
+    color: "#1E2A28",
     fontSize: "14px",
     fontWeight: 600,
     wordBreak: "break-word",
@@ -3994,9 +4043,9 @@ const styles: Record<
 
   editButton: {
     border:
-      "1px solid #536171",
-    background: "#18212c",
-    color: "#e1e7ed",
+      "1px solid #64706B",
+    background: "#FFFDF8",
+    color: "#0C3B3C",
     borderRadius: "9px",
     padding: "12px 18px",
     cursor: "pointer",
@@ -4006,8 +4055,8 @@ const styles: Record<
   confirmButton: {
     border: "none",
     background:
-      "linear-gradient(135deg, #a97e35, #d7b46a)",
-    color: "#161108",
+      "linear-gradient(135deg, #0E5751, #C47A3A)",
+    color: "#FBF4E6",
     borderRadius: "9px",
     padding: "12px 20px",
     cursor: "pointer",
@@ -4016,9 +4065,9 @@ const styles: Record<
 
   completedCard: {
     background:
-      "linear-gradient(180deg, #151e29, #0f161f)",
+      "linear-gradient(180deg, #FFFDF8, #FFFDF8)",
     border:
-      "1px solid #30404b",
+      "1px solid #E4DACA",
     borderRadius: "18px",
     padding: "42px 30px",
     textAlign: "center",
@@ -4033,7 +4082,7 @@ const styles: Record<
       "rgba(80,180,110,0.14)",
     border:
       "1px solid rgba(100,200,130,0.35)",
-    color: "#82dc9d",
+    color: "#14603F",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
@@ -4047,7 +4096,7 @@ const styles: Record<
   },
 
   completedText: {
-    color: "#8f9baa",
+    color: "#64706B",
     fontSize: "14px",
   },
 
@@ -4059,29 +4108,29 @@ const styles: Record<
     alignItems: "center",
     gap: "20px",
     textAlign: "left",
-    background: "#111923",
+    background: "#FFFDF8",
     border:
-      "1px solid #2b3745",
+      "1px solid #E4DACA",
     borderRadius: "13px",
     padding: "20px",
   },
 
   nextRoundLabel: {
-    color: "#b58b45",
+    color: "#C47A3A",
     fontSize: "10px",
     fontWeight: 800,
     letterSpacing: "1.5px",
   },
 
   nextRoundTitle: {
-    color: "#f2f4f6",
+    color: "#0C3B3C",
     fontSize: "17px",
     fontWeight: 700,
     marginTop: "5px",
   },
 
   nextRoundText: {
-    color: "#8995a4",
+    color: "#64706B",
     fontSize: "12px",
     marginTop: "5px",
   },
@@ -4090,8 +4139,8 @@ const styles: Record<
     flexShrink: 0,
     border: "none",
     background:
-      "linear-gradient(135deg, #a97e35, #d7b46a)",
-    color: "#17120a",
+      "linear-gradient(135deg, #0E5751, #C47A3A)",
+    color: "#FBF4E6",
     borderRadius: "9px",
     padding: "12px 20px",
     cursor: "pointer",
@@ -4104,16 +4153,16 @@ const styles: Record<
     padding: "34px",
     borderRadius: "20px",
     background:
-      "linear-gradient(180deg, #151e29, #0f161f)",
+      "linear-gradient(180deg, #FFFDF8, #FFFDF8)",
     border:
-      "1px solid #303b49",
+      "1px solid #E4DACA",
     boxShadow:
-      "0 25px 70px rgba(0,0,0,0.35)",
+      "0 25px 70px rgba(12,59,60,0.16)",
     textAlign: "center",
   },
 
   photoGateBadge: {
-    color: "#b58b45",
+    color: "#C47A3A",
     fontSize: "10px",
     fontWeight: 800,
     letterSpacing: "2px",
@@ -4122,12 +4171,12 @@ const styles: Record<
 
   photoGateTitle: {
     margin: 0,
-    color: "#f4f1e8",
+    color: "#1E2A28",
     fontSize: "28px",
   },
 
   photoGateText: {
-    color: "#8f9baa",
+    color: "#64706B",
     fontSize: "13px",
     lineHeight: 1.6,
     margin:
@@ -4138,9 +4187,9 @@ const styles: Record<
   cameraFrame: {
     width: "100%",
     aspectRatio: "4 / 3",
-    background: "#080d14",
+    background: "#0C3B3C",
     border:
-      "1px solid #354252",
+      "1px solid #E4DACA",
     borderRadius: "16px",
     overflow: "hidden",
   },
@@ -4169,8 +4218,8 @@ const styles: Record<
   primaryPhotoButton: {
     border: "none",
     background:
-      "linear-gradient(135deg, #a97e35, #d7b46a)",
-    color: "#161108",
+      "linear-gradient(135deg, #0E5751, #C47A3A)",
+    color: "#FBF4E6",
     borderRadius: "9px",
     padding: "12px 18px",
     cursor: "pointer",
@@ -4179,9 +4228,9 @@ const styles: Record<
 
   confirmPhotoButton: {
     border:
-      "1px solid #4a5868",
-    background: "#18212c",
-    color: "#e1e7ed",
+      "1px solid #E4DACA",
+    background: "#FFFDF8",
+    color: "#0C3B3C",
     borderRadius: "9px",
     padding: "12px 18px",
     cursor: "pointer",
@@ -4190,9 +4239,9 @@ const styles: Record<
 
   uploadPhotoButton: {
     border:
-      "1px solid #536171",
+      "1px solid #64706B",
     background: "transparent",
-    color: "#dce4ed",
+    color: "#0C3B3C",
     borderRadius: "9px",
     padding: "12px 18px",
     cursor: "pointer",
@@ -4201,7 +4250,7 @@ const styles: Record<
 
   photoConsent: {
     marginTop: "16px",
-    color: "#6f7b8b",
+    color: "#64706B",
     fontSize: "11px",
   },
 
@@ -4210,7 +4259,7 @@ const styles: Record<
     inset: 0,
     zIndex: 1000,
     background:
-      "rgba(0,0,0,0.72)",
+      "rgba(12,59,60,0.55)",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
@@ -4224,13 +4273,13 @@ const styles: Record<
     maxWidth: "760px",
     maxHeight: "90vh",
     overflowY: "auto",
-    background: "#111923",
+    background: "#FFFDF8",
     border:
-      "1px solid #344252",
+      "1px solid #E4DACA",
     borderRadius: "18px",
     padding: "25px",
     boxShadow:
-      "0 30px 100px rgba(0,0,0,0.55)",
+      "0 30px 100px rgba(12,59,60,0.45)",
   },
 
   modalHeader: {
@@ -4251,9 +4300,9 @@ const styles: Record<
     height: "34px",
     borderRadius: "8px",
     border:
-      "1px solid #394756",
-    background: "#1a2430",
-    color: "#b9c2cc",
+      "1px solid #E4DACA",
+    background: "#F7F2E9",
+    color: "#64706B",
     cursor: "pointer",
     fontSize: "22px",
     lineHeight: 1,
@@ -4277,7 +4326,7 @@ const styles: Record<
   },
 
   fieldLabel: {
-    color: "#8995a4",
+    color: "#64706B",
     fontSize: "11px",
     fontWeight: 700,
   },
@@ -4286,9 +4335,9 @@ const styles: Record<
     width: "100%",
     boxSizing: "border-box",
     border:
-      "1px solid #354252",
-    background: "#0b121a",
-    color: "#edf1f5",
+      "1px solid #E4DACA",
+    background: "#FFFFFF",
+    color: "#1E2A28",
     borderRadius: "8px",
     padding: "11px 12px",
     outline: "none",
@@ -4310,9 +4359,9 @@ const styles: Record<
 
   cancelButton: {
     border:
-      "1px solid #4b5867",
-    background: "#18212c",
-    color: "#dce3ea",
+      "1px solid #64706B",
+    background: "#FFFDF8",
+    color: "#0C3B3C",
     borderRadius: "9px",
     padding: "11px 18px",
     cursor: "pointer",
@@ -4322,8 +4371,8 @@ const styles: Record<
   saveButton: {
     border: "none",
     background:
-      "linear-gradient(135deg, #a97e35, #d7b46a)",
-    color: "#17120a",
+      "linear-gradient(135deg, #0E5751, #C47A3A)",
+    color: "#FBF4E6",
     borderRadius: "9px",
     padding: "11px 20px",
     cursor: "pointer",
@@ -4335,9 +4384,9 @@ const styles: Record<
     margin: "15vh auto 0",
     padding: "40px",
     textAlign: "center",
-    background: "#111923",
+    background: "#FFFDF8",
     border:
-      "1px solid #2c3745",
+      "1px solid #E4DACA",
     borderRadius: "18px",
   },
 
@@ -4347,8 +4396,8 @@ const styles: Record<
     margin: "0 auto 18px",
     borderRadius: "14px",
     background:
-      "linear-gradient(135deg, #a97e35, #d7b46a)",
-    color: "#17120a",
+      "linear-gradient(135deg, #0E5751, #C47A3A)",
+    color: "#FBF4E6",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
@@ -4362,14 +4411,14 @@ const styles: Record<
   },
 
   loadingText: {
-    color: "#8d98a6",
+    color: "#64706B",
     fontSize: "13px",
     lineHeight: 1.6,
   },
 
   footer: {
     textAlign: "center",
-    color: "#596575",
+    color: "#64706B",
     fontSize: "10px",
     marginTop: "24px",
     letterSpacing: "0.5px",
