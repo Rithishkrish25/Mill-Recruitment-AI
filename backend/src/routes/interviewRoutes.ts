@@ -203,9 +203,10 @@ async function createInterview(req: any, res: any) {
     const rounds = await client.query(
       `INSERT INTO interview_rounds (interview_id, round_number, round_type, status, scheduled_at, interviewer_id, mode, location)
        VALUES ($1,1,'Basic Information','pending',$2,$3,$4,$5),
-              ($1,2,'Technical Interview','pending',$2,$3,$4,$5)
+              ($6,2,'Technical Interview','pending',$7,$8,$9,$10)
        RETURNING *`,
-      [interview.id, scheduledAt, interviewerId, mode, location]
+      [interview.id, scheduledAt, interviewerId, mode, location,
+       interview.id, scheduledAt, interviewerId, mode, location]
     );
     if (interviewerId) {
       await client.query(
@@ -245,10 +246,10 @@ router.patch("/:id/status", asyncHandler(async (req, res) => {
   const status = reqStr(req.body ?? {}, "status");
   const r = await query(
     `UPDATE interviews SET status=$1,
-       completed_at = CASE WHEN LOWER($1) IN ('completed','complete','finished') THEN NOW() ELSE completed_at END,
+       completed_at = CASE WHEN $2 THEN NOW() ELSE completed_at END,
        updated_at=NOW()
-     WHERE id=$2 RETURNING *`,
-    [status, interview.id]
+     WHERE id=$3 RETURNING *`,
+    [status, ["completed","complete","finished"].includes(status.toLowerCase()), interview.id]
   );
   await audit(req, "interview.status", "interview", interview.id, { status });
   res.json({ success: true, message: "Interview status updated successfully", data: r.rows[0] });
@@ -348,11 +349,12 @@ router.patch("/rounds/:roundId/status", asyncHandler(async (req, res) => {
     throw new HttpError(403, "Candidates cannot complete this round directly");
   const r = await query(
     `UPDATE interview_rounds SET status=$1,
-       started_at = CASE WHEN LOWER($1) IN ('in_progress','in progress','started') AND started_at IS NULL THEN NOW() ELSE started_at END,
-       completed_at = CASE WHEN LOWER($1) IN ('completed','complete','finished') THEN NOW() ELSE completed_at END,
+       started_at = CASE WHEN $2 AND started_at IS NULL THEN NOW() ELSE started_at END,
+       completed_at = CASE WHEN $3 THEN NOW() ELSE completed_at END,
        updated_at=NOW()
-     WHERE id=$2 RETURNING *`,
-    [status, roundId]
+     WHERE id=$4 RETURNING *`,
+    [status, ["in_progress","in progress","started"].includes(status.toLowerCase()),
+     ["completed","complete","finished"].includes(status.toLowerCase()), roundId]
   );
   res.json({ success: true, message: "Round status updated successfully", data: r.rows[0] });
 }));

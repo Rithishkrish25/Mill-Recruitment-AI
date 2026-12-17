@@ -205,6 +205,7 @@ export async function seedDemoData(log: (m: string) => void = console.log) {
     const daysAgo = Math.floor(rnd() * 90);
     const createdAt = new Date(Date.now() - daysAgo * 86400000).toISOString();
     const name = `${pick(FIRST)} ${pick(LAST)}`;
+    const education = pick(["10th","12th","ITI","Diploma","B.Sc","B.Tech"]);
     const cand = await query(
       `INSERT INTO candidates
          (candidate_code, full_name, age, gender, phone, email, district, state, pin_code,
@@ -212,30 +213,30 @@ export async function seedDemoData(log: (m: string) => void = console.log) {
           skills, preferred_department_id, expected_salary, notice_period, availability,
           languages, shift_willingness, relocation_willing, consent_data_processing,
           status, source, current_stage, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'Tamil Nadu',$8,$9,$9,$10,$11,$12,$13,$14,$15,'15 days','Immediate',
-               $16,'Yes - rotational',TRUE,TRUE,'active','demo_seed',$17,$18,$18)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'Tamil Nadu',$8,$9,$19,$10,$11,$12,$13,$14,$15,'15 days','Immediate',
+               $16,'Yes - rotational',TRUE,TRUE,'active','demo_seed',$17,$18,$20)
        RETURNING id`,
       [
         code, name, 19 + Math.floor(rnd() * 25), rnd() > 0.5 ? "Male" : "Female",
         `98${String(10000000 + i * 137).slice(0, 8)}`, `demo${i}@example.local`,
         pick(DISTRICTS), `626${100 + (i % 50)}`,
-        pick(["10th","12th","ITI","Diploma","B.Sc","B.Tech"]),
+        education,
         Math.floor(rnd() * 12), pick(["ABC Textiles","Sri Mills","Kongu Spinners","Fresh"]),
         vacancy.title, JSON.stringify(["machine operation", "shift work", "quality check"]),
         vacancy.department_id, 14000 + Math.floor(rnd() * 16000),
-        JSON.stringify(["Tamil", "English"]), stage, createdAt,
+        JSON.stringify(["Tamil", "English"]), stage, createdAt, education, createdAt,
       ]
     );
     const candidateId = cand.rows[0].id;
     const app = await query(
       `INSERT INTO applications (candidate_id, vacancy_id, department_id, job_role_id, stage, source, applied_at, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,'demo_seed',$6,$6,$6) RETURNING id`,
-      [candidateId, vacancy.id, vacancy.department_id, vacancy.job_role_id, stage, createdAt]
+       VALUES ($1,$2,$3,$4,$5,'demo_seed',$6,$7,$8) RETURNING id`,
+      [candidateId, vacancy.id, vacancy.department_id, vacancy.job_role_id, stage, createdAt, createdAt, createdAt]
     );
     await query(
       `INSERT INTO candidate_status_history (candidate_id, application_id, from_stage, to_stage, note, created_at)
-       VALUES ($1,$2,NULL,'applied','Demo seed application',$3), ($1,$2,'applied',$4,'Demo seed stage',$3)`,
-      [candidateId, app.rows[0].id, createdAt, stage]
+       VALUES ($1,$2,NULL,'applied','Demo seed application',$3), ($5,$6,'applied',$4,'Demo seed stage',$7)`,
+      [candidateId, app.rows[0].id, createdAt, stage, candidateId, app.rows[0].id, createdAt]
     );
     // Interviews for candidates past round stages.
     const stageIdx = STAGE_FLOW.indexOf(stage);
@@ -246,17 +247,17 @@ export async function seedDemoData(log: (m: string) => void = console.log) {
       );
       const interview = await query(
         `INSERT INTO interviews (candidate_id, job_role_id, domain_id, department_id, application_id, status, scheduled_at, mode, location, started_at, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'in_person','Mill HR office',$8,$8) RETURNING id`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'in_person','Mill HR office',$8,$9) RETURNING id`,
         [candidateId, vacancy.job_role_id, domain.rows[0]?.id ?? null, vacancy.department_id,
          app.rows[0].id, stageIdx >= 6 ? "completed" : "in_progress",
-         new Date(Date.now() + (Math.floor(rnd() * 10) - 3) * 86400000).toISOString(), createdAt]
+         new Date(Date.now() + (Math.floor(rnd() * 10) - 3) * 86400000).toISOString(), createdAt, createdAt]
       );
       await query(
         `INSERT INTO interview_rounds (interview_id, round_number, round_type, status, completed_at)
          VALUES ($1,1,'Basic Information',$2,$4),
-                ($1,2,'Technical Interview',$3,$5)`,
+                ($6,2,'Technical Interview',$3,$5)`,
         [interview.rows[0].id, stageIdx >= 4 ? "completed" : "pending", stageIdx >= 6 ? "completed" : "pending",
-         stageIdx >= 4 ? new Date().toISOString() : null, stageIdx >= 6 ? new Date().toISOString() : null]
+         stageIdx >= 4 ? new Date().toISOString() : null, stageIdx >= 6 ? new Date().toISOString() : null, interview.rows[0].id]
       );
     }
     if (stage === "joined" || stage === "offer_accepted") {
