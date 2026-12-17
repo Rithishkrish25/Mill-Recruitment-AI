@@ -33,7 +33,7 @@ services:
     # Assumes backend package.json provides `npm run build` (tsc -> dist/)
     # and the compiled entry is dist/server.js. Coordinator: reconcile if
     # the backend build changes scripts/output.
-    buildCommand: npm ci && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: node dist/server.js
     # Backend health endpoint (verified in backend/src/app.ts).
     healthCheckPath: /api/health
