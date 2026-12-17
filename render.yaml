@@ -106,6 +106,12 @@ services:
         value: en-IN-NeerjaNeural
       - key: MAX_TEXT_LENGTH
         value: "1000"
+      # Fail fast so the frontend can fall back to browser voice
+      # instead of the interview hanging on a slow synthesis.
+      - key: TTS_TIMEOUT_SECONDS
+        value: "12"
+      - key: TTS_MAX_ATTEMPTS
+        value: "1"
       - key: RATE_LIMIT_PER_MINUTE
         value: "60"
       - key: AUDIO_CACHE_DIR

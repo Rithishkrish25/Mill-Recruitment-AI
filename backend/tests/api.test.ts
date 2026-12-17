@@ -278,6 +278,45 @@ describe("round 1 flow (preserved)", () => {
   });
 });
 
+describe("round 1 guest session (public portal)", () => {
+  it("guest starts without account, multi-word name preserved, answers save", async () => {
+    const session = await api("POST", "/api/round-one/session", {
+      body: { fullName: "Bala Murugan", candidateLevel: "workmen" },
+    });
+    assert.equal(session.status, 201, session.text);
+    assert.equal(session.json.data.fullName, "Bala Murugan");
+    assert.equal(session.json.data.guest, true);
+    assert.ok(session.json.data.token, "guest token issued");
+    const guestToken = session.json.data.token;
+    const questions = await api("GET", "/api/round-one/questions");
+    const nameQ = questions.json.data.find((q: any) => q.field_key === "full_name");
+    const ageQ = questions.json.data.find((q: any) => q.field_key === "age");
+    for (const [q, value] of [[nameQ, "Bala Murugan"], [ageQ, "28"]] as const) {
+      const r = await api("POST", "/api/round-one/answers", {
+        token: guestToken,
+        body: {
+          candidateId: session.json.data.candidateId,
+          interviewId: session.json.data.interviewId,
+          roundId: session.json.data.roundId,
+          questionId: q.id, answerText: value, normalizedValue: value, answerMode: "voice",
+        },
+      });
+      assert.equal(r.status, 201, r.text);
+    }
+    const cand = await api("GET", `/api/candidates/${session.json.data.candidateId}`, { token: tokens.hr });
+    assert.equal(cand.json.data.full_name, "Bala Murugan");
+    // Guest cannot write another candidate's answers.
+    const other = await api("POST", "/api/round-one/answers", {
+      token: guestToken,
+      body: {
+        candidateId: ids.publicCandidate, interviewId: session.json.data.interviewId,
+        roundId: session.json.data.roundId, questionId: nameQ.id, answerText: "X",
+      },
+    });
+    assert.equal(other.status, 403);
+  });
+});
+
 describe("round 2 + evaluation", () => {
   it("start selects dept questions, answers, submit stores evaluation", async () => {
     const start = await api("POST", "/api/round-two/start", {

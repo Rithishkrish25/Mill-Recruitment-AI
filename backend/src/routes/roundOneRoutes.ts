@@ -1,7 +1,8 @@
 import { Router } from "express";
+import { randomBytes, randomUUID } from "crypto";
 import pool, { query } from "../config/database.js";
-import { audit, notify, optionalAuth, requireAuth } from "../lib/auth.js";
-import { HttpError, asyncHandler, changeStage, optStr, requireUuid } from "../lib/utils.js";
+import { audit, hashPassword, notify, optionalAuth, requireAuth, signJwt } from "../lib/auth.js";
+import { HttpError, asyncHandler, changeStage, nextCandidateCode, optStr, requireUuid, str } from "../lib/utils.js";
 
 /**
  * Round 1 (basic information) — legacy flow preserved:
@@ -28,6 +29,91 @@ router.get("/questions/:order", optionalAuth, asyncHandler(async (req, res) => {
   );
   if (!r.rows.length) throw new HttpError(404, "Round 1 question not found");
   res.json({ success: true, data: r.rows[0] });
+}));
+
+/**
+ * POST /api/round-one/session — start a Round 1 interview.
+ * The public portal invites candidates to start Round 1 without an account,
+ * so a guest gets a candidate record + interview + rounds and a scoped
+ * candidate token (random unusable password; the account exists only to
+ * authorise this candidate's own Round 1 writes). Logged-in candidates reuse
+ * their linked candidate record; staff create a fresh candidate record.
+ * Full names are stored exactly as given, spaces included
+ * (e.g. "Bala Murugan" is never split or truncated).
+ */
+router.post("/session", optionalAuth, asyncHandler(async (req, res) => {
+  const body = req.body ?? {};
+  const fullName = (str(body.fullName ?? body.full_name ?? body.name) ?? "").replace(/\s+/g, " ").trim();
+  if (fullName.length < 2) throw new HttpError(400, "fullName is required");
+  const level = body.candidateLevel === "staff" ? "staff" : "workmen";
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    let candidate: any;
+    let token: string | null = null;
+    let guest = false;
+    if (req.user?.role === "candidate" && req.user.candidateId) {
+      const r = await client.query(
+        `UPDATE candidates SET full_name=$1, candidate_level=$2, updated_at=NOW()
+         WHERE id=$3 RETURNING *`,
+        [fullName, level, req.user.candidateId]
+      );
+      if (!r.rows.length) throw new HttpError(404, "Candidate record not found");
+      candidate = r.rows[0];
+    } else {
+      const code = await nextCandidateCode();
+      const r = await client.query(
+        `INSERT INTO candidates
+           (candidate_code, full_name, candidate_level, source, current_stage, status)
+         VALUES ($1,$2,$3,'round_one','round1_pending','active') RETURNING *`,
+        [code, fullName, level]
+      );
+      candidate = r.rows[0];
+      if (!req.user) {
+        guest = true;
+        const email = `guest-${randomUUID()}@round-one.local`;
+        const u = await client.query(
+          `INSERT INTO users (name, email, password_hash, role, candidate_id)
+           VALUES ($1,$2,$3,'candidate',$4) RETURNING *`,
+          [fullName, email, hashPassword(randomBytes(32).toString("hex")), candidate.id]
+        );
+        await client.query(`UPDATE candidates SET user_id=$1 WHERE id=$2`, [u.rows[0].id, candidate.id]);
+        token = signJwt({
+          id: u.rows[0].id, email, name: fullName, role: "candidate",
+          candidateId: candidate.id, departmentId: null,
+        });
+      }
+    }
+    const interview = (await client.query(
+      `INSERT INTO interviews (candidate_id, status, mode, started_at)
+       VALUES ($1,'in_progress','voice',NOW()) RETURNING *`,
+      [candidate.id]
+    )).rows[0];
+    const rounds = (await client.query(
+      `INSERT INTO interview_rounds (interview_id, round_number, round_type, status, started_at)
+       VALUES ($1,1,'Basic Information','in_progress',NOW()),
+              ($2,2,'Technical Interview','pending',NULL)
+       RETURNING *`,
+      [interview.id, interview.id]
+    )).rows;
+    await client.query("COMMIT");
+    const roundOne = rounds.find((r: any) => r.round_number === 1);
+    const roundTwo = rounds.find((r: any) => r.round_number === 2);
+    await audit(req, "round_one.session", "candidate", candidate.id, { guest, interviewId: interview.id });
+    res.status(201).json({
+      success: true,
+      data: {
+        candidateId: candidate.id, candidateCode: candidate.candidate_code,
+        fullName: candidate.full_name, interviewId: interview.id,
+        roundId: roundOne!.id, roundTwoId: roundTwo?.id ?? null, token, guest,
+      },
+    });
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw e;
+  } finally {
+    client.release();
+  }
 }));
 
 function assertOwnCandidate(req: any, candidateId: string) {

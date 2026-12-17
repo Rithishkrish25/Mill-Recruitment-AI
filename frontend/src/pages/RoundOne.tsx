@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- preserved Round 1 flow (speech recognition types) */
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { TTS_URL, assetUrl } from "../services/config";
+import { TTS_URL, assetUrl, getToken, setToken } from "../services/config";
 import type { CSSProperties, ChangeEvent } from "react";
 
 import {
@@ -9,9 +9,7 @@ import {
   saveRoundOneAnswer,
   updateCandidate,
   confirmRoundOne,
-  createCandidate,
-  createInterview,
-  getInterviewRounds,
+  startRoundOneSession,
   uploadCandidatePhoto,
 } from "../services/api";
 
@@ -125,6 +123,8 @@ export default function RoundOne() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState("");
+  const [awaitingNameConfirm, setAwaitingNameConfirm] = useState(false);
 
   const [error, setError] = useState("");
 
@@ -175,6 +175,13 @@ export default function RoundOne() {
 
   const processingAnswerRef =
     useRef(false);
+
+  const awaitingNameConfirmRef =
+    useRef(false);
+
+  const lastFailedAnswerRef =
+    useRef<{ text: string; mode: "text" | "voice" } | null>(null);
+  const [hasFailedAnswer, setHasFailedAnswer] = useState(false);
 
   const introStartedRef =
     useRef(false);
@@ -293,6 +300,8 @@ export default function RoundOne() {
       currentFieldRef.current = null;
       askedFieldRef.current = null;
       processingAnswerRef.current = false;
+      awaitingNameConfirmRef.current = false;
+      setAwaitingNameConfirm(false);
     } catch (err) {
       console.error(err);
       setError(
@@ -362,96 +371,37 @@ export default function RoundOne() {
       return null;
     }
 
-    const candidateCode =
-      `CAN-${Date.now()}`;
-
     /* -------------------------------------------------------
-       CREATE CANDIDATE
+       CREATE SESSION (guest-safe: backend issues a scoped
+       candidate token so answers can save without a prior
+       account; staff/candidate logins reuse their identity)
     ------------------------------------------------------- */
 
-    const candidateResponse =
-      await createCandidate({
-        candidateCode,
+    const sessionResponse =
+      await startRoundOneSession({
         fullName: currentCandidate.full_name,
         candidateLevel:
           currentCandidate.candidate_level ??
           candidateLevel,
       });
 
-    const createdCandidate =
-      candidateResponse?.data;
+    const session = sessionResponse?.data;
 
-    if (!createdCandidate?.id) {
-      throw new Error(
-        "Candidate creation failed"
-      );
+    if (!session?.candidateId || !session?.interviewId || !session?.roundId) {
+      throw new Error("Interview session creation failed");
     }
 
-    const newCandidateId =
-      createdCandidate.id;
-
-    candidateIdRef.current =
-      newCandidateId;
-
-    /* -------------------------------------------------------
-       CREATE INTERVIEW
-    ------------------------------------------------------- */
-
-    const interviewResponse =
-      await createInterview({
-        candidate_id: newCandidateId,
-        job_role_id: null,
-        domain_id: null,
-      });
-
-    const createdInterview =
-      interviewResponse?.data;
-
-    if (!createdInterview?.id) {
-      throw new Error(
-        "Interview creation failed"
-      );
+    if (session.token && !getToken()) {
+      setToken(session.token);
     }
 
-    const newInterviewId =
-      createdInterview.id;
+    const newCandidateId = session.candidateId;
+    const newInterviewId = session.interviewId;
+    const newRoundId = session.roundId;
 
-    interviewIdRef.current =
-      newInterviewId;
-
-    /* -------------------------------------------------------
-       GET ROUNDS
-    ------------------------------------------------------- */
-
-    const roundsResponse =
-      await getInterviewRounds(
-        newInterviewId
-      );
-
-    const rounds =
-      roundsResponse?.data ??
-      roundsResponse ??
-      [];
-
-    const roundOne =
-      rounds.find(
-        (round: {
-          round_number: number;
-        }) =>
-          round.round_number === 1
-      );
-
-    if (!roundOne?.id) {
-      throw new Error(
-        "Round 1 creation failed"
-      );
-    }
-
-    const newRoundId =
-      roundOne.id;
-
-    roundIdRef.current =
-      newRoundId;
+    candidateIdRef.current = newCandidateId;
+    interviewIdRef.current = newInterviewId;
+    roundIdRef.current = newRoundId;
 
     /*
       If photo was captured before candidate
@@ -746,7 +696,12 @@ function extractDetails(
     currentField === "full_name"
   ) {
     const possibleName =
-      cleanText(input);
+      cleanText(
+        input.replace(
+          /^(என்னுடைய பெயர்|என் பெயர்|பெயர்)\s+/,
+          ""
+        )
+      );
 
     if (
       possibleName.length >= 2 &&
@@ -1047,11 +1002,79 @@ async function handleAnswerSubmit(
       mode
     );
 
-    const detected =
-      extractDetails(
-        text,
-        currentField
+    /* Name confirmation: speech recognition can mishear names
+       (e.g. "Rithish" -> "Nithish"), and full names contain
+       spaces ("Bala Murugan"). Always confirm the exact full
+       name before saving; a correction reply replaces it. */
+    const yesReply =
+      /^(aama|ama|yes|correct|seri|sari|ok|ஆமாம்|ஆம்|சரி)(\s+(correct|dhaan|thaan|sir|madam))?\.?$/i.test(
+        text.trim()
       );
+
+    if (
+      currentField === "full_name" &&
+      awaitingNameConfirmRef.current &&
+      !yesReply
+    ) {
+      const corrected =
+        extractDetails(text, "full_name").full_name ??
+        cleanText(text);
+      const correctedCandidate = {
+        ...currentCandidate,
+        full_name: corrected,
+      };
+      setCandidate(correctedCandidate);
+      candidateRef.current = correctedCandidate;
+      setAnswer("");
+      setAnswerMode("text");
+      const confirmText =
+        candidateLevel === "workmen"
+          ? `Ungal peyar "${corrected}" — correct-a? Correct-na "Aama" sollunga. Thappu-na correct peyara type pannunga.`
+          : `Your name is "${corrected}" — is that correct? Say "Yes", or type the correct full name.`;
+      processingAnswerRef.current = false;
+      setSaving(false);
+      await addAIMessage(confirmText, candidateLevel);
+      setTimeout(() => startListening(), 500);
+      return;
+    }
+
+    const detected =
+      currentField === "full_name" &&
+      awaitingNameConfirmRef.current &&
+      yesReply
+        ? { full_name: currentCandidate.full_name }
+        : extractDetails(text, currentField);
+
+    if (
+      currentField === "full_name" &&
+      !awaitingNameConfirmRef.current &&
+      detected.full_name
+    ) {
+      const namedCandidate = {
+        ...currentCandidate,
+        full_name: detected.full_name,
+      };
+      setCandidate(namedCandidate);
+      candidateRef.current = namedCandidate;
+      setAnswer("");
+      setAnswerMode("text");
+      awaitingNameConfirmRef.current = true;
+      setAwaitingNameConfirm(true);
+      const confirmText =
+        candidateLevel === "workmen"
+          ? `Ungal peyar "${detected.full_name}" — correct-a? Correct-na "Aama" sollunga. Thappu-na correct peyara type pannunga.`
+          : `Your name is "${detected.full_name}" — is that correct? Say "Yes", or type the correct full name.`;
+      processingAnswerRef.current = false;
+      setSaving(false);
+      await addAIMessage(confirmText, candidateLevel);
+      setTimeout(() => startListening(), 500);
+      return;
+    }
+
+    if (awaitingNameConfirmRef.current && yesReply) {
+      awaitingNameConfirmRef.current = false;
+      setAwaitingNameConfirm(false);
+    }
 
     const updatedCandidate =
       mergeDetails(
@@ -1119,9 +1142,10 @@ async function handleAnswerSubmit(
     );
   } catch (err) {
     console.error(err);
-
+    lastFailedAnswerRef.current = { text, mode };
+    setHasFailedAnswer(true);
     setError(
-      "Answer save panna problem vandhuduchu. Please try again."
+      "Answer save panna problem vandhuduchu. Retry button-a press pannunga."
     );
   } finally {
     setSaving(false);
@@ -1239,153 +1263,106 @@ async function handleFinalContactSubmit() {
    TTS
 ========================================================= */
 
+async function speakWithBrowserVoice(
+  text: string,
+  level: "staff" | "workmen"
+): Promise<boolean> {
+  if (!("speechSynthesis" in window)) return false;
+  return new Promise<boolean>((resolve) => {
+    try {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = level === "workmen" ? "ta-IN" : "en-IN";
+      utterance.rate = 0.95;
+      const voices = window.speechSynthesis.getVoices();
+      const match = voices.find((v) => v.lang?.toLowerCase().startsWith(utterance.lang.slice(0, 2)));
+      if (match) utterance.voice = match;
+      let done = false;
+      const finish = (ok: boolean) => { if (!done) { done = true; resolve(ok); } };
+      utterance.onend = () => finish(true);
+      utterance.onerror = () => finish(false);
+      // Safety: never block the conversation on a stuck voice.
+      setTimeout(() => finish(true), Math.min(20000, 3000 + text.length * 120));
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
 async function speakText(
   text: string,
   level: "staff" | "workmen" =
     candidateLevel
 ) {
-  if (
-    typeof window ===
-    "undefined"
-  ) {
-    return;
-  }
+  if (typeof window === "undefined") return;
+  const clean = text.trim();
+  if (!clean) return;
 
-  const clean =
-    text.trim();
-
-  if (!clean) {
-    return;
-  }
-
-  const previousAudio =
-    ttsAudioRef.current;
-
+  const previousAudio = ttsAudioRef.current;
   if (previousAudio) {
     previousAudio.pause();
     previousAudio.currentTime = 0;
     previousAudio.src = "";
     ttsAudioRef.current = null;
   }
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
 
-  const requestId =
-    ++ttsRequestRef.current;
+  const requestId = ++ttsRequestRef.current;
 
-  try {
-    if (!TTS_URL) {
-      // No TTS service configured: use the browser voice so the
-      // interview still speaks in demo / offline deployments.
-      await new Promise<void>((resolve) => {
-        try {
-          const utterance =
-            new SpeechSynthesisUtterance(clean);
-          utterance.lang =
-            level === "workmen" ? "ta-IN" : "en-IN";
-          utterance.rate = 0.95;
-          utterance.onend = () => resolve();
-          utterance.onerror = () => resolve();
-          window.speechSynthesis.cancel();
-          window.speechSynthesis.speak(utterance);
-        } catch {
-          resolve();
-        }
-      });
-      return;
-    }
+  // Try the TTS service with a hard timeout; on ANY failure
+  // (service down, slow, autoplay blocked) fall back to the
+  // browser voice so the candidate always hears the question.
+  if (TTS_URL) {
+    try {
+      const voice =
+        level === "workmen" ? "ta-IN-PallaviNeural" : "en-IN-NeerjaNeural";
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 7000);
+      const response = await fetch(TTS_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: clean, voice }),
+        signal: ctrl.signal,
+      }).finally(() => clearTimeout(timer));
 
-    const voice =
-      level === "workmen"
-        ? "ta-IN-PallaviNeural"
-        : "en-IN-NeerjaNeural";
-
-    const response =
-      await fetch(
-        TTS_URL,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type":
-              "application/json",
-          },
-          body: JSON.stringify({
-            text: clean,
-            voice,
-          }),
-        }
-      );
-
-    if (!response.ok) {
-      return;
-    }
-
-    const blob =
-      await response.blob();
-
-    const url =
-      URL.createObjectURL(blob);
-
-    if (
-      requestId !==
-      ttsRequestRef.current
-    ) {
-      URL.revokeObjectURL(url);
-      return;
-    }
-
-    const audio =
-      new Audio(url);
-
-    ttsAudioRef.current =
-      audio;
-
-    await new Promise<void>(
-      (resolve) => {
-        let finished = false;
-
-        const done = () => {
-          if (finished) {
-            return;
-          }
-
-          finished = true;
-
-          if (
-            ttsAudioRef.current ===
-            audio
-          ) {
-            ttsAudioRef.current =
-              null;
-          }
-
-          URL.revokeObjectURL(
-            url
-          );
-
-          resolve();
-        };
-
-        audio.onended = done;
-        audio.onerror = done;
-        audio.onabort = done;
-
-        void audio
-          .play()
-          .catch((err) => {
-            console.error(
-              "TTS play blocked:",
-              err
-            );
-
-            done();
+      if (response.ok) {
+        const blob = await response.blob();
+        if (blob.size > 0 && requestId === ttsRequestRef.current) {
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          ttsAudioRef.current = audio;
+          const played = await new Promise<boolean>((resolve) => {
+            let finished = false;
+            const done = (ok: boolean) => {
+              if (finished) return;
+              finished = true;
+              if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
+              URL.revokeObjectURL(url);
+              resolve(ok);
+            };
+            audio.onended = () => done(true);
+            audio.onerror = () => done(false);
+            audio.onabort = () => done(false);
+            void audio.play().catch(() => done(false));
           });
+          if (played) { setVoiceNotice(""); return; }
+        }
       }
-    );
-  } catch (err) {
-    console.warn(
-      "TTS unavailable:",
-      err
-    );
+    } catch (err) {
+      console.warn("TTS service unavailable, using browser voice:", err);
+    }
   }
+
+  if (requestId !== ttsRequestRef.current) return;
+  const spoke = await speakWithBrowserVoice(clean, level);
+  setVoiceNotice(
+    spoke
+      ? ""
+      : candidateLevel === "workmen"
+        ? "Voice kekala-na Replay button-a press pannunga."
+        : "If you cannot hear the voice, press Replay."
+  );
 }
 
 /* =========================================================
@@ -2631,6 +2608,49 @@ return (
                           }
                         >
                           🎙 Listening… speak now · கேட்கிறது… பேசுங்கள்
+                        </div>
+                      )}
+
+                      {saving && (
+                        <div style={styles.listeningText}>
+                          ⏳ Saving… server connect aagitu irukku, konjam wait pannunga
+                        </div>
+                      )}
+
+                      {voiceNotice && (
+                        <div style={styles.listeningText}>{voiceNotice}</div>
+                      )}
+
+                      {hasFailedAnswer && (
+                        <div style={styles.answerActions}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const failed = lastFailedAnswerRef.current;
+                              if (failed) void handleAnswerSubmit(failed.text, failed.mode);
+                            }}
+                            disabled={saving}
+                            style={styles.sendButton}
+                          >
+                            ↻ Retry save
+                          </button>
+                          <span style={styles.listeningText}>{error}</span>
+                        </div>
+                      )}
+
+                      {awaitingNameConfirm && (
+                        <div style={styles.answerActions}>
+                          <button
+                            type="button"
+                            onClick={() => void handleAnswerSubmit("Aama correct", "text")}
+                            disabled={saving}
+                            style={styles.sendButton}
+                          >
+                            ✓ Aama, correct
+                          </button>
+                          <span style={styles.listeningText}>
+                            Thappu-na correct full name-a type panni Send pannunga (space-oda, e.g. Bala Murugan)
+                          </span>
                         </div>
                       )}
                     </div>

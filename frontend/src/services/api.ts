@@ -139,6 +139,11 @@ export async function downloadFromApi(path: string, filename: string): Promise<v
 export async function getRoundOneQuestions() {
   return { data: await api.get("/round-one/questions") };
 }
+export async function startRoundOneSession(data: {
+  fullName: string; candidateLevel?: "staff" | "workmen" | null;
+}) {
+  return { data: await api.post("/round-one/session", data) };
+}
 export async function saveRoundOneAnswer(data: {
   candidateId: string; interviewId: string; roundId: string; questionId: string;
   answerText: string; normalizedValue?: string; answerMode?: string;

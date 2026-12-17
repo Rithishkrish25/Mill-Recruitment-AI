@@ -599,6 +599,13 @@ export function demoRequest(method: string, path: string, body: any, token: stri
 
   /* ---- round one (preserved flow) ---- */
   if (seg[0] === "round-one") {
+    if (seg[1] === "session" && method === "POST") {
+      const cand: Rec = { id: uid("cand"), fullName: b.fullName, name: b.fullName, stage: "round1_pending", status: "round1_pending", source: "round_one", createdAt: new Date().toISOString() };
+      s.candidates.unshift(cand);
+      const itv: Rec = { id: uid("int"), candidateId: cand.id, candidateName: b.fullName, status: "in_progress", round: 1, createdAt: new Date().toISOString() };
+      s.interviews.unshift(itv); save();
+      return { candidateId: cand.id, fullName: b.fullName, interviewId: itv.id, roundId: `${itv.id}-r1`, roundTwoId: `${itv.id}-r2`, token: null, guest: true };
+    }
     if (seg[1] === "questions") return ROUND1_QUESTIONS;
     if (seg[1] === "answers" && method === "POST") {
       const existing = s.roundAnswers.find((a: Rec) => a.roundId === b.roundId && a.questionId === b.questionId);
