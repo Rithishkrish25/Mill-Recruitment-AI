@@ -174,7 +174,7 @@ router.patch("/:id/status", requireAuth, HR_WRITE, asyncHandler(async (req, res)
     throw new HttpError(400, `status must be one of: ${VACANCY_STATUSES.join(", ")}`);
   const r = await query(
     `UPDATE vacancies SET status=$1,
-       published_at = CASE WHEN $1='published' AND published_at IS NULL THEN NOW() ELSE published_at END,
+       published_at = CASE WHEN $1::text='published' AND published_at IS NULL THEN NOW() ELSE published_at END,
        updated_at=NOW()
      WHERE id=$2 RETURNING *`,
     [status, id]

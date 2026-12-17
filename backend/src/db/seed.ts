@@ -122,7 +122,7 @@ export async function seedBase(log: (m: string) => void = console.log) {
           employment_type, shift, openings, experience_min, experience_max, salary_min, salary_max,
           qualification, skills, status, published_at)
        VALUES ($1,$2,$3,$4,$5,$6,'Tamil Nadu','full_time','Rotational shift',$7,0,5,14000,26000,
-               '10th / ITI / Diploma (role based)',$8,$9, CASE WHEN $9='published' THEN NOW() ELSE NULL END)
+               '10th / ITI / Diploma (role based)',$8,$9, CASE WHEN $9::text='published' THEN NOW() ELSE NULL END)
        ON CONFLICT (code) DO UPDATE SET status=EXCLUDED.status, openings=EXCLUDED.openings`,
       [orgId, deptIds.get(dept), roleIds.get(role), role, code,
        `${role} vacancy in ${dept} department.`, openings,
@@ -252,8 +252,8 @@ export async function seedDemoData(log: (m: string) => void = console.log) {
       );
       await query(
         `INSERT INTO interview_rounds (interview_id, round_number, round_type, status, completed_at)
-         VALUES ($1,1,'Basic Information',$2, CASE WHEN $2='completed' THEN NOW() ELSE NULL END),
-                ($1,2,'Technical Interview',$3, CASE WHEN $3='completed' THEN NOW() ELSE NULL END)`,
+         VALUES ($1,1,'Basic Information',$2, CASE WHEN $2::text='completed' THEN NOW() ELSE NULL END),
+                ($1,2,'Technical Interview',$3, CASE WHEN $3::text='completed' THEN NOW() ELSE NULL END)`,
         [interview.rows[0].id, stageIdx >= 4 ? "completed" : "pending", stageIdx >= 6 ? "completed" : "pending"]
       );
     }
