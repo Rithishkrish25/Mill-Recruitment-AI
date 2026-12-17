@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { TTS_URL, assetUrl, getToken, setToken } from "../services/config";
+import { SpeakOnceGuard } from "../lib/speechGuard";
 import type { CSSProperties, ChangeEvent } from "react";
 
 import {
@@ -123,6 +124,7 @@ export default function RoundOne() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState("");
   const [awaitingNameConfirm, setAwaitingNameConfirm] = useState(false);
 
@@ -201,6 +203,9 @@ export default function RoundOne() {
   const ttsRequestRef =
     useRef(0);
 
+  const isSpeakingRef = useRef(false);
+  const speakOnceGuardRef = useRef(new SpeakOnceGuard());
+
   const cameraVideoRef =
     useRef<HTMLVideoElement | null>(null);
 
@@ -234,18 +239,8 @@ export default function RoundOne() {
   useEffect(() => {
     return () => {
       stopListening();
+      stopSpeaking();
       stopCamera();
-
-      ttsRequestRef.current += 1;
-
-      const audio = ttsAudioRef.current;
-
-      if (audio) {
-        audio.pause();
-        audio.currentTime = 0;
-        audio.src = "";
-        ttsAudioRef.current = null;
-      }
     };
   }, []);
 
@@ -297,6 +292,7 @@ export default function RoundOne() {
       setRoundConfirmed(false);
 
       introStartedRef.current = false;
+      speakOnceGuardRef.current.reset();
       currentFieldRef.current = null;
       askedFieldRef.current = null;
       processingAnswerRef.current = false;
@@ -585,16 +581,17 @@ async function addAIMessage(
   level: "staff" | "workmen" =
     candidateLevel
 ) {
+  const messageId = crypto.randomUUID();
   setMessages((prev) => [
     ...prev,
     {
-      id: crypto.randomUUID(),
+      id: messageId,
       role: "ai",
       text,
     },
   ]);
 
-  await speakText(text, level);
+  await speakText(text, level, messageId);
 }
 
 function addCandidateMessage(
@@ -654,14 +651,14 @@ async function askNextMissingField(
     candidateLevel
   );
 
-  if (
-    !showFinalContactFields &&
-    !showSummary &&
-    !roundConfirmed
-  ) {
-    setTimeout(() => {
-      startListening();
-    }, 500);
+  // Mic is manual-only: auto-listening picked up the AI's own TTS
+  // from the speakers and looped (echo -> new prompt -> echo).
+  if (!showFinalContactFields && !showSummary && !roundConfirmed) {
+    setVoiceNotice(
+      candidateLevel === "workmen"
+        ? "பதில் சொல்ல Speak button-a press pannunga, illa type pannunga."
+        : "Press Speak to answer by voice, or type your answer."
+    );
   }
 }
 
@@ -995,6 +992,7 @@ async function handleAnswerSubmit(
     setSaving(true);
     setError("");
 
+    stopSpeaking();
     stopListening();
 
     addCandidateMessage(
@@ -1029,12 +1027,12 @@ async function handleAnswerSubmit(
       setAnswerMode("text");
       const confirmText =
         candidateLevel === "workmen"
-          ? `Ungal peyar "${corrected}" — correct-a? Correct-na "Aama" sollunga. Thappu-na correct peyara type pannunga.`
+          ? `உங்கள் பெயர் "${corrected}" — சரியா? சரி என்றால் "ஆமாம்" என்று சொல்லுங்கள். தவறு என்றால் சரியான முழுப் பெயரை தட்டச்சு செய்யுங்கள்.`
           : `Your name is "${corrected}" — is that correct? Say "Yes", or type the correct full name.`;
       processingAnswerRef.current = false;
       setSaving(false);
       await addAIMessage(confirmText, candidateLevel);
-      setTimeout(() => startListening(), 500);
+      // No auto-listen at confirmation: Aama button, type, or tap Speak.
       return;
     }
 
@@ -1062,12 +1060,12 @@ async function handleAnswerSubmit(
       setAwaitingNameConfirm(true);
       const confirmText =
         candidateLevel === "workmen"
-          ? `Ungal peyar "${detected.full_name}" — correct-a? Correct-na "Aama" sollunga. Thappu-na correct peyara type pannunga.`
+          ? `உங்கள் பெயர் "${detected.full_name}" — சரியா? சரி என்றால் "ஆமாம்" என்று சொல்லுங்கள். தவறு என்றால் சரியான முழுப் பெயரை தட்டச்சு செய்யுங்கள்.`
           : `Your name is "${detected.full_name}" — is that correct? Say "Yes", or type the correct full name.`;
       processingAnswerRef.current = false;
       setSaving(false);
       await addAIMessage(confirmText, candidateLevel);
-      setTimeout(() => startListening(), 500);
+      // No auto-listen at confirmation: Aama button, type, or tap Speak.
       return;
     }
 
@@ -1132,8 +1130,8 @@ async function handleAnswerSubmit(
     askedFieldRef.current =
       null;
 
-    // The next question must be allowed to start its automatic microphone.
-    // Clear the processing lock before askNextMissingField() calls startListening().
+    // Clear the processing lock before asking the next question.
+    // Mic stays manual-only (tap Speak) to avoid TTS echo loops.
     processingAnswerRef.current = false;
     setSaving(false);
 
@@ -1263,6 +1261,24 @@ async function handleFinalContactSubmit() {
    TTS
 ========================================================= */
 
+function stopSpeaking() {
+  // Invalidate any in-flight TTS request so its late result/fallback
+  // can never start speaking after the user pressed Stop / typed / sent.
+  ttsRequestRef.current += 1;
+  const audio = ttsAudioRef.current;
+  if (audio) {
+    audio.pause();
+    audio.currentTime = 0;
+    audio.src = "";
+    ttsAudioRef.current = null;
+  }
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+  }
+  isSpeakingRef.current = false;
+  setIsSpeaking(false);
+}
+
 async function speakWithBrowserVoice(
   text: string,
   level: "staff" | "workmen"
@@ -1281,7 +1297,14 @@ async function speakWithBrowserVoice(
       utterance.onend = () => finish(true);
       utterance.onerror = () => finish(false);
       // Safety: never block the conversation on a stuck voice.
-      setTimeout(() => finish(true), Math.min(20000, 3000 + text.length * 120));
+      // On timeout actually cancel, so speech cannot keep blabbering
+      // after we have moved on / opened the mic.
+      setTimeout(() => {
+        if (!done) {
+          window.speechSynthesis.cancel();
+          finish(false);
+        }
+      }, Math.min(30000, 4000 + text.length * 180));
       window.speechSynthesis.cancel();
       window.speechSynthesis.speak(utterance);
     } catch {
@@ -1293,12 +1316,25 @@ async function speakWithBrowserVoice(
 async function speakText(
   text: string,
   level: "staff" | "workmen" =
-    candidateLevel
+    candidateLevel,
+  messageId?: string,
+  force = false
 ) {
   if (typeof window === "undefined") return;
   const clean = text.trim();
   if (!clean) return;
 
+  // One message = spoken once. Re-renders/retries must not retrigger.
+  // Explicit Replay passes force=true.
+  if (!force && messageId && !speakOnceGuardRef.current.tryMark(messageId)) {
+    return;
+  }
+
+  // Mic and TTS are mutually exclusive: the mic must never hear the AI.
+  stopListening();
+
+  // Cancel any previous utterance/audio before speaking the new one,
+  // so utterances can never stack up in the speechSynthesis queue.
   const previousAudio = ttsAudioRef.current;
   if (previousAudio) {
     previousAudio.pause();
@@ -1309,60 +1345,74 @@ async function speakText(
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
 
   const requestId = ++ttsRequestRef.current;
+  isSpeakingRef.current = true;
+  setIsSpeaking(true);
 
-  // Try the TTS service with a hard timeout; on ANY failure
-  // (service down, slow, autoplay blocked) fall back to the
-  // browser voice so the candidate always hears the question.
-  if (TTS_URL) {
-    try {
-      const voice =
-        level === "workmen" ? "ta-IN-PallaviNeural" : "en-IN-NeerjaNeural";
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 7000);
-      const response = await fetch(TTS_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: clean, voice }),
-        signal: ctrl.signal,
-      }).finally(() => clearTimeout(timer));
+  try {
+    // Try the TTS service with a hard timeout; on ANY failure
+    // (service down, slow, autoplay blocked) fall back to the
+    // browser voice so the candidate always hears the question.
+    if (TTS_URL) {
+      try {
+        const voice =
+          level === "workmen" ? "ta-IN-PallaviNeural" : "en-IN-NeerjaNeural";
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 7000);
+        const response = await fetch(TTS_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: clean, voice }),
+          signal: ctrl.signal,
+        }).finally(() => clearTimeout(timer));
 
-      if (response.ok) {
-        const blob = await response.blob();
-        if (blob.size > 0 && requestId === ttsRequestRef.current) {
-          const url = URL.createObjectURL(blob);
-          const audio = new Audio(url);
-          ttsAudioRef.current = audio;
-          const played = await new Promise<boolean>((resolve) => {
-            let finished = false;
-            const done = (ok: boolean) => {
-              if (finished) return;
-              finished = true;
-              if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
-              URL.revokeObjectURL(url);
-              resolve(ok);
-            };
-            audio.onended = () => done(true);
-            audio.onerror = () => done(false);
-            audio.onabort = () => done(false);
-            void audio.play().catch(() => done(false));
-          });
-          if (played) { setVoiceNotice(""); return; }
+        if (requestId !== ttsRequestRef.current) return;
+        if (response.ok) {
+          const blob = await response.blob();
+          if (requestId !== ttsRequestRef.current) return;
+          if (blob.size > 0) {
+            const url = URL.createObjectURL(blob);
+            const audio = new Audio(url);
+            ttsAudioRef.current = audio;
+            const played = await new Promise<boolean>((resolve) => {
+              let finished = false;
+              const done = (ok: boolean) => {
+                if (finished) return;
+                finished = true;
+                if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
+                URL.revokeObjectURL(url);
+                resolve(ok);
+              };
+              audio.onended = () => done(true);
+              audio.onerror = () => done(false);
+              audio.onabort = () => done(false);
+              void audio.play().catch(() => done(false));
+            });
+            if (requestId !== ttsRequestRef.current) return;
+            if (played) { setVoiceNotice(""); return; }
+          }
         }
+      } catch (err) {
+        if (requestId !== ttsRequestRef.current) return;
+        console.warn("TTS service unavailable, using browser voice:", err);
       }
-    } catch (err) {
-      console.warn("TTS service unavailable, using browser voice:", err);
+    }
+
+    if (requestId !== ttsRequestRef.current) return;
+    const spoke = await speakWithBrowserVoice(clean, level);
+    if (requestId !== ttsRequestRef.current) return;
+    setVoiceNotice(
+      spoke
+        ? ""
+        : candidateLevel === "workmen"
+          ? "Voice kekala-na Replay button-a press pannunga."
+          : "If you cannot hear the voice, press Replay."
+    );
+  } finally {
+    if (requestId === ttsRequestRef.current) {
+      isSpeakingRef.current = false;
+      setIsSpeaking(false);
     }
   }
-
-  if (requestId !== ttsRequestRef.current) return;
-  const spoke = await speakWithBrowserVoice(clean, level);
-  setVoiceNotice(
-    spoke
-      ? ""
-      : candidateLevel === "workmen"
-        ? "Voice kekala-na Replay button-a press pannunga."
-        : "If you cannot hear the voice, press Replay."
-  );
 }
 
 /* =========================================================
@@ -1371,6 +1421,7 @@ async function speakText(
 
 function startListening() {
   if (
+    isSpeakingRef.current ||
     processingAnswerRef.current ||
     showFinalContactFields ||
     showSummary ||
@@ -2494,11 +2545,10 @@ return (
                     >
                       <textarea
                         value={answer}
-                        onChange={(e) =>
-                          setAnswer(
-                            e.target.value
-                          )
-                        }
+                        onChange={(e) => {
+                          if (isSpeakingRef.current) stopSpeaking();
+                          setAnswer(e.target.value);
+                        }}
                         onKeyDown={(e) => {
                           if (
                             e.key ===
@@ -2546,7 +2596,10 @@ return (
                                 );
                             if (lastAi) {
                               void speakText(
-                                lastAi.text
+                                lastAi.text,
+                                candidateLevel,
+                                lastAi.id,
+                                true
                               );
                             }
                           }}
@@ -2560,23 +2613,28 @@ return (
 
                         <button
                           type="button"
-                          onClick={
-                            isListening
-                              ? stopListening
-                              : startListening
-                          }
+                          onClick={() => {
+                            if (isListening || isSpeaking) {
+                              stopListening();
+                              stopSpeaking();
+                            } else {
+                              startListening();
+                            }
+                          }}
                           disabled={
                             saving
                           }
                           style={
-                            isListening
+                            isListening || isSpeaking
                               ? styles.stopVoiceButton
                               : styles.voiceButton
                           }
                         >
                           {isListening
                             ? "⏹ Stop"
-                            : "🎙 Speak"}
+                            : isSpeaking
+                              ? "⏹ Stop voice"
+                              : "🎙 Speak"}
                         </button>
 
                         <button
